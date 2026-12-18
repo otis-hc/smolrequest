@@ -1,0 +1,61 @@
+# Deliberate API differences, read by `tools/gate api-compat`:
+#   <crate as rustdoc names it> <public path> <reason>
+
+# Crate docs, "Differences from reqwest": left out, so code relying on them
+# fails to compile rather than behave differently.
+reqwest Upgraded::* connection upgrades
+reqwest Response::upgrade connection upgrades
+
+# reqwest keeps IntoResolve private; the accepted types are the same.
+reqwest ClientBuilder::dns_resolver IntoResolve is public
+
+# Hardening: certificate checks cannot be turned off, nor key material
+# written out, nor the parser relaxed.
+reqwest ClientBuilder::danger_accept_invalid_certs hardening
+reqwest ClientBuilder::danger_accept_invalid_hostnames hardening
+reqwest ClientBuilder::tls_danger_accept_invalid_certs hardening
+reqwest ClientBuilder::tls_danger_accept_invalid_hostnames hardening
+reqwest ClientBuilder::tls_sslkeylogfile hardening
+reqwest ClientBuilder::http09_responses hardening
+reqwest ClientBuilder::http1_allow_obsolete_multiline_headers_in_responses hardening
+reqwest ClientBuilder::http1_allow_spaces_after_header_name_in_responses hardening
+reqwest ClientBuilder::http1_ignore_invalid_headers_in_responses hardening
+reqwest blocking::ClientBuilder::danger_accept_invalid_certs hardening
+reqwest blocking::ClientBuilder::danger_accept_invalid_hostnames hardening
+reqwest blocking::ClientBuilder::tls_danger_accept_invalid_certs hardening
+reqwest blocking::ClientBuilder::tls_danger_accept_invalid_hostnames hardening
+reqwest blocking::ClientBuilder::tls_sslkeylogfile hardening
+reqwest blocking::ClientBuilder::http09_responses hardening
+reqwest blocking::ClientBuilder::http1_allow_obsolete_multiline_headers_in_responses hardening
+reqwest blocking::ClientBuilder::http1_allow_spaces_after_header_name_in_responses hardening
+reqwest blocking::ClientBuilder::http1_ignore_invalid_headers_in_responses hardening
+
+# The http-body and tower traits: neither crate is a dependency.
+reqwest Body::wrap http_body::Body
+reqwest Body http_body::Body
+reqwest Client tower::Service
+reqwest Request tower::Service
+reqwest ClientBuilder::connector_layer tower layers
+reqwest blocking::ClientBuilder::connector_layer tower layers
+reqwest Response From<Response> for http::Response<Body>; Sync here, not in reqwest
+
+# Streaming request bodies.
+reqwest blocking::Body::new streamed body
+reqwest blocking::Body::sized streamed body
+reqwest blocking::Body::buffer streamed body
+reqwest blocking::Body From<File>, a streamed body
+
+# One Body and one Request type serve both clients, as bodies are in memory.
+reqwest blocking::Request::body same Body type
+reqwest blocking::Request::body_mut same Body type
+reqwest blocking::Request TryFrom<http::Request<T>> takes the same Body type
+
+# Not yet: adaptive flow control and keep-alive pings for HTTP/2.
+reqwest ClientBuilder::http2_adaptive_window not yet
+reqwest ClientBuilder::http2_keep_alive_interval not yet
+reqwest ClientBuilder::http2_keep_alive_timeout not yet
+reqwest ClientBuilder::http2_keep_alive_while_idle not yet
+reqwest blocking::ClientBuilder::http2_adaptive_window not yet
+reqwest blocking::ClientBuilder::http2_keep_alive_interval not yet
+reqwest blocking::ClientBuilder::http2_keep_alive_timeout not yet
+reqwest blocking::ClientBuilder::http2_keep_alive_while_idle not yet

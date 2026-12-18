@@ -1,0 +1,124 @@
+[package]
+name = "smolrequest"
+description = "A hardened, lean HTTP client with reqwest's API: strict HTTP/1.1, optional HTTP/2, TLS 1.3 with post-quantum key exchange and ECH, no C"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "0BSD OR Apache-2.0"
+authors = ["Hacer-Bark <hacer.bark@proton.me>"]
+repository = "https://tee-git.com/hacer-bark/smolrequest"
+documentation = "https://docs.rs/smolrequest"
+readme = "README.md"
+keywords = ["http", "client", "request", "reqwest", "rustls"]
+categories = ["web-programming::http-client", "network-programming"]
+include = ["/src", "/tests", "/LICENSE-*", "/README.md", "/SECURITY.md"]
+
+[package.metadata.docs.rs]
+# Not `all-features`: `fips` cannot build on docs.rs, as rustls notes, and the
+# other backends add no API.
+features = ["blocking", "dnscrypt", "form", "http2", "json", "query", "stream"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["default-tls"]
+blocking = ["tokio/rt"]
+# DNSCrypt as the default resolver, and the source of ECH configs.
+dnscrypt = ["dep:dnscrypt"]
+http2 = ["dep:h2", "tokio/rt"]
+stream = ["dep:futures-core"]
+form = ["dep:serde", "dep:serde_urlencoded"]
+json = ["dep:serde", "dep:serde_json"]
+query = ["dep:serde", "dep:serde_urlencoded"]
+# TLS, named as in reqwest. `rustls` uses the default backend, glomar.
+default-tls = ["rustls"]
+rustls = ["glomar"]
+rustls-no-provider = ["__tls"]
+# rustls crypto backends. With several on, the first of fips, glomar,
+# aws-lc-rs, ring is used; with none, the process-default `CryptoProvider`.
+glomar = ["__tls", "dep:glomar-rustls"]
+aws-lc-rs = ["__tls", "rustls?/aws_lc_rs"]
+fips = ["__tls", "rustls?/fips"]
+ring = ["__tls", "rustls?/ring"]
+__tls = ["dep:rustls", "dep:tokio-rustls", "dep:webpki-roots"]
+
+[dependencies]
+bytes = "1"
+dnscrypt = { version = "0.4", optional = true }
+futures-core = { version = "0.3", default-features = false, optional = true }
+glomar-rustls = { version = "0.6", optional = true }
+h2 = { version = "0.4", optional = true }
+http = "1"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"], optional = true }
+serde = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+serde_urlencoded = { version = "0.7", optional = true }
+# Already in the tree through tokio's `net`; used for socket options tokio lacks.
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "net", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, optional = true }
+url = "2"
+webpki-roots = { version = "1", optional = true }
+
+[dev-dependencies]
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints.rust]
+warnings = { level = "deny", priority = -1 }
+future_incompatible = { level = "deny", priority = -1 }
+rust_2018_idioms = { level = "deny", priority = -1 }
+unused = { level = "deny", priority = -1 }
+missing_docs = "deny"
+missing_debug_implementations = "deny"
+unreachable_pub = "deny"
+unsafe_code = "forbid"
+elided_lifetimes_in_paths = "forbid"
+non_ascii_idents = "forbid"
+let_underscore_drop = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unused_qualifications = "deny"
+unused_lifetimes = "deny"
+meta_variable_misuse = "deny"
+unexpected_cfgs = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+# Relaxed in `cfg(test)`, so not `forbid`.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+as_conversions = "deny"
+todo = "forbid"
+unimplemented = "forbid"
+unreachable = "forbid"
+dbg_macro = "forbid"
+exit = "forbid"
+print_stdout = "forbid"
+print_stderr = "forbid"
+mem_forget = "forbid"
+allow_attributes_without_reason = "forbid"
+float_arithmetic = "forbid"
+as_underscore = "forbid"
+unwrap_in_result = "forbid"
+get_unwrap = "forbid"
+string_slice = "forbid"
+fallible_impl_from = "forbid"
+# Contradicts rustc's unreachable_pub.
+redundant_pub_crate = "allow"
+
+[lints.rustdoc]
+all = "deny"
+broken_intra_doc_links = "deny"
+
+# Tests in scripts/check.sh: optimised, but with every debug check kept.
+[profile.checked]
+inherits = "dev"
+opt-level = 2
+debug = "line-tables-only"
