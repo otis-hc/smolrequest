@@ -9,18 +9,41 @@ use rustls::pki_types::EchConfigListBytes;
 use rustls::sign::CertifiedKey;
 use rustls::{CipherSuite, ClientConfig, RootCertStore, SignatureScheme, SupportedProtocolVersion};
 
-use super::{Certificate, CertificateRevocationList, Ech, Identity, Version};
+use super::{Certificate, CertificateRevocationList, Cipher, Ech, Identity, KxGroup, Version};
 use crate::Error;
 
-/// IANA TLS Supported Groups, most preferred first: `X25519MLKEM768`,
-/// `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `secp521r1`, `secp384r1`.
-const GROUPS: [u16; 5] = [0x11ec, 0x11ed, 0x11eb, 0x0019, 0x0018];
+/// The IANA TLS Supported Groups codepoint.
+const fn iana(group: KxGroup) -> u16 {
+    match group {
+        KxGroup::X25519MlKem768 => 0x11ec,
+        KxGroup::Secp384r1MlKem1024 => 0x11ed,
+        KxGroup::Secp256r1MlKem768 => 0x11eb,
+        KxGroup::Secp521r1 => 0x0019,
+        KxGroup::Secp384r1 => 0x0018,
+        KxGroup::X25519 => 0x001d,
+        KxGroup::Secp256r1 => 0x0017,
+    }
+}
 
-const SUITES: [CipherSuite; 3] = [
-    CipherSuite::TLS13_AES_256_GCM_SHA384,
-    CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-    CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-];
+const fn suites(cipher: Cipher) -> [CipherSuite; 3] {
+    match cipher {
+        Cipher::Aes256Gcm => [
+            CipherSuite::TLS13_AES_256_GCM_SHA384,
+            CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+        ],
+        Cipher::Aes128Gcm => [
+            CipherSuite::TLS13_AES_128_GCM_SHA256,
+            CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        ],
+        Cipher::ChaCha20Poly1305 => [
+            CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+            CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+            CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+        ],
+    }
+}
 
 /// An X25519 public key's length, for the GREASE placeholder.
 const X25519_LEN: usize = 32;
@@ -33,6 +56,8 @@ pub(crate) struct TlsSettings {
     pub(crate) identity: Option<Identity>,
     pub(crate) min: Option<Version>,
     pub(crate) max: Option<Version>,
+    pub(crate) kx_groups: Vec<KxGroup>,
+    pub(crate) ciphers: Vec<Cipher>,
     pub(crate) sni: bool,
     pub(crate) ech: Ech,
 }
@@ -46,6 +71,8 @@ impl Default for TlsSettings {
             identity: None,
             min: None,
             max: None,
+            kx_groups: KxGroup::DEFAULT.to_vec(),
+            ciphers: Cipher::DEFAULT.to_vec(),
             sni: true,
             ech: Ech::default(),
         }
@@ -87,29 +114,29 @@ impl TlsSettings {
         }
 
         let backend = backend()?;
+        let usable_suites: Vec<_> = backend
+            .provider
+            .cipher_suites
+            .iter()
+            .copied()
+            .filter(|s| versions.contains(&s.version()))
+            .collect();
         let provider = Arc::new(CryptoProvider {
-            cipher_suites: backend
-                .provider
-                .cipher_suites
-                .iter()
-                .copied()
-                .filter(|s| SUITES.contains(&s.suite()) && versions.contains(&s.version()))
-                .collect(),
-            kx_groups: GROUPS
-                .iter()
-                .filter_map(|&id| {
-                    backend
-                        .groups
-                        .iter()
-                        .copied()
-                        .find(|g| u16::from(g.name()) == id)
-                })
-                .collect(),
+            cipher_suites: select(
+                self.ciphers.iter().flat_map(|&c| suites(c)).map(u16::from),
+                &usable_suites,
+                |s| u16::from(s.suite()),
+            ),
+            kx_groups: select(
+                self.kx_groups.iter().map(|&g| iana(g)),
+                &backend.groups,
+                |g| u16::from(g.name()),
+            ),
             ..backend.provider
         });
         if provider.cipher_suites.is_empty() || provider.kx_groups.is_empty() {
             return Err(Error::builder(
-                "the TLS backend has no AES-256-GCM suite or no allowed key exchange group",
+                "the TLS backend has none of the chosen cipher suites or key exchange groups",
             ));
         }
 
@@ -167,6 +194,19 @@ impl TlsSettings {
             server,
         })
     }
+}
+
+/// The items of `pool` whose id is `wanted`, in `wanted`'s order, each once.
+fn select<T: Copy>(wanted: impl Iterator<Item = u16>, pool: &[T], id: impl Fn(T) -> u16) -> Vec<T> {
+    let mut out = Vec::new();
+    for want in wanted {
+        if let Some(&item) = pool.iter().find(|&&t| id(t) == want)
+            && !out.iter().any(|&t| id(t) == want)
+        {
+            out.push(item);
+        }
+    }
+    out
 }
 
 fn grease(suite: &'static dyn Hpke, provider: &CryptoProvider) -> crate::Result<EchMode> {
@@ -263,7 +303,7 @@ impl EchFactory {
     }
 }
 
-/// A backend's provider and what it offers beyond its defaults.
+/// A backend's provider, every key exchange group it has, and its HPKE.
 struct Backend {
     provider: CryptoProvider,
     groups: Vec<&'static dyn SupportedKxGroup>,
@@ -277,7 +317,7 @@ use glomar_rustls as _;
 
 #[cfg(feature = "fips")]
 fn builtin() -> Backend {
-    use rustls::crypto::aws_lc_rs::{hpke, kx_group};
+    use rustls::crypto::aws_lc_rs::hpke;
     static FIPS_HPKE: [&dyn Hpke; 6] = [
         hpke::DH_KEM_P256_HKDF_SHA256_AES_128,
         hpke::DH_KEM_P256_HKDF_SHA256_AES_256,
@@ -288,11 +328,11 @@ fn builtin() -> Backend {
     ];
     Backend {
         provider: rustls::crypto::default_fips_provider(),
-        groups: vec![
-            kx_group::X25519MLKEM768,
-            kx_group::SECP256R1MLKEM768,
-            kx_group::SECP384R1,
-        ],
+        groups: rustls::crypto::aws_lc_rs::ALL_KX_GROUPS
+            .iter()
+            .copied()
+            .filter(|g| g.fips())
+            .collect(),
         hpke: &FIPS_HPKE,
         // GREASE needs an X25519 suite, which is not FIPS-approved.
         grease: None,
@@ -311,14 +351,10 @@ fn builtin() -> Backend {
 
 #[cfg(all(feature = "aws-lc-rs", not(any(feature = "fips", feature = "glomar"))))]
 fn builtin() -> Backend {
-    use rustls::crypto::aws_lc_rs::{hpke, kx_group};
+    use rustls::crypto::aws_lc_rs::hpke;
     Backend {
         provider: rustls::crypto::aws_lc_rs::default_provider(),
-        groups: vec![
-            kx_group::X25519MLKEM768,
-            kx_group::SECP256R1MLKEM768,
-            kx_group::SECP384R1,
-        ],
+        groups: rustls::crypto::aws_lc_rs::ALL_KX_GROUPS.to_vec(),
         hpke: hpke::ALL_SUPPORTED_SUITES,
         grease: Some(hpke::DH_KEM_X25519_HKDF_SHA256_AES_128),
     }
@@ -336,8 +372,7 @@ fn builtin() -> Backend {
     let provider = rustls::crypto::ring::default_provider();
     Backend {
         provider,
-        // ring has no P-521 and no ML-KEM.
-        groups: vec![rustls::crypto::ring::kx_group::SECP384R1],
+        groups: rustls::crypto::ring::ALL_KX_GROUPS.to_vec(),
         hpke: &[],
         grease: None,
     }
@@ -395,7 +430,7 @@ mod tests {
             .iter()
             .map(|g| u16::from(g.name()))
             .collect();
-        assert_eq!(groups, GROUPS);
+        assert_eq!(groups, KxGroup::DEFAULT.map(iana));
         assert!(configs.wants_ech());
         assert!(configs.for_name(Some(b"\x00\x01\x00")).is_ok());
 
@@ -405,5 +440,62 @@ mod tests {
             ..TlsSettings::default()
         };
         assert!(tls12.build(Vec::new()).is_err(), "ECH with TLS 1.2 allowed");
+    }
+
+    #[test]
+    fn chosen_groups_and_ciphers_are_offered_in_order_once() {
+        use rand::seq::SliceRandom;
+
+        let mut rng = rand::rng();
+        let mut kx_groups = vec![
+            KxGroup::X25519MlKem768,
+            KxGroup::Secp384r1MlKem1024,
+            KxGroup::Secp256r1MlKem768,
+            KxGroup::Secp521r1,
+            KxGroup::Secp384r1,
+            KxGroup::X25519,
+            KxGroup::Secp256r1,
+        ];
+        let mut ciphers = vec![
+            Cipher::Aes256Gcm,
+            Cipher::Aes128Gcm,
+            Cipher::ChaCha20Poly1305,
+        ];
+        kx_groups.shuffle(&mut rng);
+        ciphers.shuffle(&mut rng);
+        kx_groups.truncate(rand::random_range(1..=kx_groups.len()));
+        ciphers.truncate(rand::random_range(1..=ciphers.len()));
+        let settings = TlsSettings {
+            kx_groups: [kx_groups.as_slice(), &kx_groups].concat(),
+            ciphers: [ciphers.as_slice(), &ciphers].concat(),
+            ..TlsSettings::default()
+        };
+
+        let configs = settings.build(Vec::new()).unwrap();
+        let provider = configs.server.crypto_provider();
+        let offered_groups: Vec<u16> = provider
+            .kx_groups
+            .iter()
+            .map(|g| u16::from(g.name()))
+            .collect();
+        let offered_suites: Vec<CipherSuite> = provider
+            .cipher_suites
+            .iter()
+            .map(rustls::SupportedCipherSuite::suite)
+            .collect();
+        assert_eq!(
+            offered_groups,
+            kx_groups.iter().map(|&g| iana(g)).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            offered_suites,
+            ciphers.iter().map(|&c| suites(c)[0]).collect::<Vec<_>>()
+        );
+
+        let none = TlsSettings {
+            kx_groups: Vec::new(),
+            ..TlsSettings::default()
+        };
+        assert!(none.build(Vec::new()).is_err(), "built with no group");
     }
 }

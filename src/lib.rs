@@ -77,10 +77,12 @@
 //! The defaults, in full in [`tls`]:
 //!
 //! - **Versions:** TLS 1.3 only.
-//! - **Cipher suite:** `TLS13_AES_256_GCM_SHA384` only.
+//! - **Cipher suite:** `TLS13_AES_256_GCM_SHA384` only; AES-128-GCM and
+//!   ChaCha20-Poly1305 are opt-in with `tls_ciphers`.
 //! - **Key exchange:** `X25519MLKEM768`, `SecP384r1MLKEM1024`,
 //!   `SecP256r1MLKEM768`, `secp521r1`, `secp384r1`, in that order. Plain
-//!   `x25519` and `secp256r1` are never offered.
+//!   `x25519` and `secp256r1` are opt-in with `tls_kx_groups`, for servers
+//!   that offer nothing else.
 //! - **ECH:** a server's published config when the resolver serves HTTPS
 //!   records, such as with the `dnscrypt` feature; GREASE otherwise.
 //! - **ECH rejection:** a server that rejects an offered config fails the

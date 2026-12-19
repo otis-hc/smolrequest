@@ -590,6 +590,49 @@ impl ClientBuilder {
         self.tls_version_max(version)
     }
 
+    /// Sets the key exchange groups offered, most preferred first, replacing
+    /// [`tls::KxGroup::DEFAULT`]. Groups the backend lacks are skipped; if
+    /// none is left, [`ClientBuilder::build`] fails.
+    ///
+    /// Plain `x25519` and `secp256r1` are not post-quantum: add them only
+    /// for servers that support nothing else, ideally on a client of their
+    /// own. The server picks the group, so one that supports a hybrid but
+    /// prefers a plain group listed here will use the plain one.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use smolrequest::tls::KxGroup;
+    ///
+    /// let client = smolrequest::Client::builder()
+    ///     .tls_kx_groups(KxGroup::DEFAULT.into_iter().chain([KxGroup::X25519, KxGroup::Secp256r1]))
+    ///     .build()?;
+    /// # Ok::<(), smolrequest::Error>(())
+    /// ```
+    pub fn tls_kx_groups(mut self, groups: impl IntoIterator<Item = tls::KxGroup>) -> Self {
+        self.config.tls.kx_groups = groups.into_iter().collect();
+        self
+    }
+
+    /// Sets the ciphers offered, most preferred first, replacing
+    /// [`tls::Cipher::DEFAULT`]. Ciphers the backend lacks are skipped; if
+    /// none is left, [`ClientBuilder::build`] fails.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use smolrequest::tls::Cipher;
+    ///
+    /// let client = smolrequest::Client::builder()
+    ///     .tls_ciphers([Cipher::Aes256Gcm, Cipher::ChaCha20Poly1305])
+    ///     .build()?;
+    /// # Ok::<(), smolrequest::Error>(())
+    /// ```
+    pub fn tls_ciphers(mut self, ciphers: impl IntoIterator<Item = tls::Cipher>) -> Self {
+        self.config.tls.ciphers = ciphers.into_iter().collect();
+        self
+    }
+
     /// Does nothing: rustls is the only TLS backend.
     pub const fn tls_backend_rustls(self) -> Self {
         self

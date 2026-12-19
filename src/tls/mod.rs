@@ -4,12 +4,16 @@
 //!
 //! - TLS 1.3 only; [`ClientBuilder::tls_version_min`] can allow TLS 1.2.
 //! - AES-256-GCM only: `TLS13_AES_256_GCM_SHA384`, and with TLS 1.2 the
-//!   `ECDHE_*_WITH_AES_256_GCM_SHA384` suites.
+//!   `ECDHE_*_WITH_AES_256_GCM_SHA384` suites. [`ClientBuilder::tls_ciphers`]
+//!   can add AES-128-GCM and ChaCha20-Poly1305.
 //! - Key exchange, most preferred first: `X25519MLKEM768`,
 //!   `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `secp521r1`, `secp384r1`.
-//!   Plain `x25519` and `secp256r1` are never offered. A backend offers the
-//!   ones it has: aws-lc-rs and fips lack `SecP384r1MLKEM1024` and
-//!   `secp521r1`, and ring has only `secp384r1`.
+//!   Plain `x25519` and `secp256r1` are offered only when chosen with
+//!   [`ClientBuilder::tls_kx_groups`], for servers that support nothing
+//!   else.
+//! - A backend offers the chosen suites and groups it has: aws-lc-rs and
+//!   fips lack `secp521r1`, fips lacks `x25519` and ChaCha20-Poly1305, and
+//!   ring has only `x25519`, `secp256r1` and `secp384r1`.
 //! - Encrypted Client Hello ([`Ech`]): with a resolver that serves HTTPS
 //!   records, such as `DNSCrypt` (the `dnscrypt` feature), a server's
 //!   published ECH config is always used, and otherwise a GREASE ECH
@@ -26,6 +30,8 @@
 //! above and turns ECH off.
 //!
 //! [`ClientBuilder::tls_version_min`]: crate::ClientBuilder::tls_version_min
+//! [`ClientBuilder::tls_ciphers`]: crate::ClientBuilder::tls_ciphers
+//! [`ClientBuilder::tls_kx_groups`]: crate::ClientBuilder::tls_kx_groups
 //! [`ClientBuilder::tls_backend_preconfigured`]: crate::ClientBuilder::tls_backend_preconfigured
 
 mod config;
@@ -232,4 +238,64 @@ pub enum Ech {
     Required,
     /// Neither ECH nor GREASE.
     Disabled,
+}
+
+/// A TLS key exchange group, for [`ClientBuilder::tls_kx_groups`].
+///
+/// The hybrids (RFC 10024) pair a classical curve with ML-KEM, so they stay
+/// secure if either half is broken. The plain curves do not resist a
+/// quantum computer: traffic recorded today can be decrypted once one
+/// exists.
+///
+/// [`ClientBuilder::tls_kx_groups`]: crate::ClientBuilder::tls_kx_groups
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum KxGroup {
+    /// `X25519MLKEM768`.
+    X25519MlKem768,
+    /// `SecP384r1MLKEM1024`.
+    Secp384r1MlKem1024,
+    /// `SecP256r1MLKEM768`.
+    Secp256r1MlKem768,
+    /// `secp521r1` (P-521).
+    Secp521r1,
+    /// `secp384r1` (P-384).
+    Secp384r1,
+    /// `x25519`. Not offered by default.
+    X25519,
+    /// `secp256r1` (P-256). Not offered by default.
+    Secp256r1,
+}
+
+impl KxGroup {
+    /// The groups offered by default, most preferred first.
+    pub const DEFAULT: [Self; 5] = [
+        Self::X25519MlKem768,
+        Self::Secp384r1MlKem1024,
+        Self::Secp256r1MlKem768,
+        Self::Secp521r1,
+        Self::Secp384r1,
+    ];
+}
+
+/// A TLS cipher, for [`ClientBuilder::tls_ciphers`]. Each selects its TLS 1.3
+/// suite and, when TLS 1.2 is allowed, its `ECDHE_ECDSA` and `ECDHE_RSA`
+/// suites.
+///
+/// [`ClientBuilder::tls_ciphers`]: crate::ClientBuilder::tls_ciphers
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Cipher {
+    /// AES-256-GCM: `TLS13_AES_256_GCM_SHA384`.
+    Aes256Gcm,
+    /// AES-128-GCM: `TLS13_AES_128_GCM_SHA256`. Not offered by default.
+    Aes128Gcm,
+    /// ChaCha20-Poly1305: `TLS13_CHACHA20_POLY1305_SHA256`. Not offered by
+    /// default, and not by the fips backend.
+    ChaCha20Poly1305,
+}
+
+impl Cipher {
+    /// The ciphers offered by default.
+    pub const DEFAULT: [Self; 1] = [Self::Aes256Gcm];
 }

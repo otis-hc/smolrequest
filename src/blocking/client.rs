@@ -237,6 +237,22 @@ impl ClientBuilder {
         }
     }
 
+    /// See [`crate::ClientBuilder::tls_kx_groups`].
+    pub fn tls_kx_groups(self, groups: impl IntoIterator<Item = tls::KxGroup>) -> Self {
+        Self {
+            inner: self.inner.tls_kx_groups(groups),
+            ..self
+        }
+    }
+
+    /// See [`crate::ClientBuilder::tls_ciphers`].
+    pub fn tls_ciphers(self, ciphers: impl IntoIterator<Item = tls::Cipher>) -> Self {
+        Self {
+            inner: self.inner.tls_ciphers(ciphers),
+            ..self
+        }
+    }
+
     /// See [`crate::ClientBuilder::tls_backend_preconfigured`].
     pub fn tls_backend_preconfigured(self, tls: impl Any) -> Self {
         Self {

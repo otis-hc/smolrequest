@@ -10,6 +10,21 @@ compatible.
 
 ## [Unreleased]
 
+## 0.1.1 - 2026-12-19
+
+### Added
+
+- `ClientBuilder::tls_kx_groups` and `ClientBuilder::tls_ciphers`, with
+  `tls::KxGroup` and `tls::Cipher`, to choose the key exchange groups and
+  ciphers offered and their order. Plain `x25519` and `secp256r1`, and
+  AES-128-GCM and ChaCha20-Poly1305, can now be opted into for servers that
+  offer nothing else. The defaults are unchanged.
+
+### Changed
+
+- The aws-lc-rs and fips backends now offer `SecP384r1MLKEM1024`, which
+  rustls 0.23.49 added to aws-lc-rs.
+
 ## 0.1.0 - 2026-12-18
 
 The first release.
