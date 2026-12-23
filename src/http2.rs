@@ -84,22 +84,21 @@ pub(crate) async fn handshake(
 /// As HTTP/1.1's limit on a response head.
 const MAX_HEADER_LIST: u32 = 65_536;
 
-/// Headers HTTP/2 forbids (RFC 9113, section 8.2.2), and `Host`, which
-/// `:authority` replaces.
+/// Removes headers HTTP/2 forbids (RFC 9113, section 8.2.2).
 pub(crate) fn strip_for_h2(headers: &mut HeaderMap) {
     for name in [
         header::CONNECTION,
         header::TRANSFER_ENCODING,
         header::UPGRADE,
-        header::HOST,
         HeaderName::from_static("keep-alive"),
         HeaderName::from_static("proxy-connection"),
     ] {
         headers.remove(name);
     }
     if headers
-        .get(header::TE)
-        .is_some_and(|te| !te.as_bytes().eq_ignore_ascii_case(b"trailers"))
+        .get_all(header::TE)
+        .iter()
+        .any(|te| !te.as_bytes().eq_ignore_ascii_case(b"trailers"))
     {
         headers.remove(header::TE);
     }
@@ -128,8 +127,13 @@ pub(crate) async fn send(
     let (response, mut body) = sender
         .send_request(request, empty)
         .map_err(crate::Error::request)?;
-    if let Some(payload) = payload.filter(|_| !empty) {
-        send_body(&mut body, payload, deadline).await?;
+    // If the server closed the stream, the response below is its early answer
+    // (RFC 9113, section 8.1), or the reason, which decides on a retry.
+    if let Some(payload) = payload.filter(|_| !empty)
+        && let Err(e) = send_body(&mut body, payload, deadline).await
+        && (e.is_body() || e.is_timeout())
+    {
+        return Err(e);
     }
     let response = deadline
         .timed(async { response.await.map_err(h2_io) })
@@ -205,6 +209,14 @@ fn request_error(e: io::Error) -> crate::Error {
         Ok(e) => crate::Error::request(e),
         Err(e) => crate::Error::request(e),
     }
+}
+
+/// Whether the connection broke, rather than the server refusing the request.
+pub(crate) fn connection_lost(e: &crate::Error) -> bool {
+    std::error::Error::source(e)
+        .and_then(|e| e.downcast_ref::<h2::Error>())
+        .and_then(h2::Error::get_io)
+        .is_some_and(|io| io.kind() != io::ErrorKind::TimedOut)
 }
 
 /// A response body on a stream.

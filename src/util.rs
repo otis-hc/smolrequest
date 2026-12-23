@@ -5,7 +5,14 @@ use http::header::{self, HeaderName, HeaderValue, InvalidHeaderValue};
 use url::Url;
 
 /// `url` with its username and password masked, for `Debug` and `Display`.
+/// With no host, all but the scheme is: `user:password@host` parses as a URL
+/// of scheme `user`.
 pub(crate) fn redacted(url: &Url) -> Url {
+    if !url.has_host()
+        && let Ok(masked) = Url::parse(&format!("{}:***", url.scheme()))
+    {
+        return masked;
+    }
     let mut url = url.clone();
     // These fail only for URLs that cannot hold credentials, so have none.
     if !url.username().is_empty() {

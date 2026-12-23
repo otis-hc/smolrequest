@@ -188,15 +188,15 @@ impl Connector {
                 self.finish(stream, Some(addr), host, https, None).await
             }
             Kind::Socks5 { remote_dns } => {
-                let (dest, ech) = if let (Host::Domain(domain), true) = (&host, remote_dns) {
-                    (socks::Dest::Domain(domain), None)
+                let (dest, port, ech) = if let (Host::Domain(domain), true) = (&host, remote_dns) {
+                    (socks::Dest::Domain(domain), port, None)
                 } else {
                     let endpoint = self.resolve(&host, url.port(), default_port, https).await?;
                     let first = endpoint
                         .addrs
                         .first()
                         .ok_or_else(|| Error::dns("no addresses found"))?;
-                    (socks::Dest::Ip(first.ip()), endpoint.ech)
+                    (socks::Dest::Ip(first.ip()), first.port(), endpoint.ech)
                 };
                 socks::connect(&mut stream, dest, port, proxy.credentials.as_ref())
                     .await

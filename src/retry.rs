@@ -4,8 +4,8 @@
 //! safe: an HTTP/2 stream the server refused (`REFUSED_STREAM`) or a
 //! connection it shut down gracefully (`GOAWAY` with `NO_ERROR`) before
 //! processing the request. Separately, an idempotent request on a pooled
-//! HTTP/1.1 connection that the server closed before answering is resent
-//! once on a new connection.
+//! connection that the server closed before answering is resent once on a
+//! new connection.
 //!
 //! A [`Builder`] replaces the default policy. It applies to requests within
 //! its scope, at most [`Builder::max_retries_per_request`] times each, and
@@ -100,7 +100,7 @@ impl Builder {
     #[must_use]
     pub fn max_extra_load(mut self, extra_percent: f32) -> Self {
         // Exact float-to-integer scaling, without float arithmetic here.
-        let permille = Duration::try_from_secs_f32(extra_percent)
+        let permille = Duration::try_from_secs_f32(extra_percent.clamp(0.0, 1000.0))
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(MAX_PERMILLE));
         self.budget = Some(permille.min(MAX_PERMILLE));
         self
@@ -451,5 +451,6 @@ mod tests {
         assert_eq!(permille(-1.0), Some(0));
         assert_eq!(permille(f32::NAN), Some(0));
         assert_eq!(permille(1e9), Some(MAX_PERMILLE));
+        assert_eq!(permille(f32::INFINITY), Some(MAX_PERMILLE));
     }
 }

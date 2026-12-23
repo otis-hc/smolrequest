@@ -8,7 +8,9 @@
 //! - An `https` request is never redirected to `http`.
 //! - A redirect to another origin (scheme, host or port) drops the
 //!   `Authorization`, `Cookie`, `Proxy-Authorization` and `WWW-Authenticate`
-//!   headers, and an explicit `Host`.
+//!   headers, any header whose value is marked
+//!   [sensitive](crate::header::HeaderValue::set_sensitive), and an explicit
+//!   `Host`.
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -273,6 +275,8 @@ pub(crate) fn strip_for_redirect(headers: &mut HeaderMap, from: &Url, to: &Url, 
             header::CONTENT_TYPE,
             header::CONTENT_LENGTH,
             header::CONTENT_ENCODING,
+            header::CONTENT_LANGUAGE,
+            header::CONTENT_LOCATION,
             header::TRANSFER_ENCODING,
         ] {
             headers.remove(name);
@@ -287,6 +291,14 @@ pub(crate) fn strip_for_redirect(headers: &mut HeaderMap, from: &Url, to: &Url, 
             header::WWW_AUTHENTICATE,
             header::HOST,
         ] {
+            headers.remove(name);
+        }
+        let sensitive: Vec<HeaderName> = headers
+            .iter()
+            .filter(|(_, value)| value.is_sensitive())
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in sensitive {
             headers.remove(name);
         }
     }

@@ -10,7 +10,46 @@ compatible.
 
 ## [Unreleased]
 
-## 0.1.1 - 2026-12-19
+### Fixed
+
+- One unresponsive address, such as a broken IPv6 route, no longer uses up
+  the whole connect timeout: the next one is tried beside it after 250 ms
+  (RFC 8305).
+- A redirect policy that stops, such as `redirect::Policy::none()`, now
+  returns a redirect to `http` from `https`, or to another scheme, instead
+  of an error. Following one still fails.
+- A server that answers and closes before it has read the whole request
+  body, for example with 413, now gives that response instead of a broken
+  pipe error, over HTTP/1.1 and HTTP/2 (RFC 9112, section 9.5; RFC 9113,
+  section 8.1).
+- An HTTP/2 upload refused midway with `REFUSED_STREAM` is now retried, as
+  the default retry policy promises.
+- An idempotent request on a pooled HTTP/2 connection that the server closed
+  without a `GOAWAY` is resent once on a new connection, as over HTTP/1.1.
+  With the blocking client, the first request after such a close always
+  failed.
+- `Response::chunk` can be cancelled inside a chunked body's trailers, for
+  example by a timeout, and called again. It failed with a chunk size
+  error.
+- An explicit `Host` header is sent as `:authority` over HTTP/2. It was
+  dropped, so the request went to the URL's host.
+- `socks5` proxies are given the port set with `ClientBuilder::resolve`
+  when the URL has none.
+- `NoProxy` matches fully qualified names, such as `example.org.`.
+- `retry::Builder::max_extra_load` clamps infinity to 1000, not 0.
+
+### Security
+
+- URLs with no host are masked in errors but for their scheme.
+  `user:password@host`, given as a URL or proxy without `http://`, showed
+  the password.
+- Redirects that leave the origin also drop every header whose value is
+  marked sensitive, such as an API key.
+- A length or coding on a 1xx response fails the response, as documented.
+  Interim responses were not checked.
+- More than one `Host` header fails the request (RFC 9112, section 3.2).
+
+## [0.1.1] - 2026-12-19
 
 ### Added
 
@@ -25,7 +64,7 @@ compatible.
 - The aws-lc-rs and fips backends now offer `SecP384r1MLKEM1024`, which
   rustls 0.23.49 added to aws-lc-rs.
 
-## 0.1.0 - 2026-12-18
+## [0.1.0] - 2026-12-18
 
 The first release.
 
@@ -98,3 +137,6 @@ The first release.
   sensitive wherever they are set, so HTTP/2 never indexes them. The
   `Debug` output of clients, requests and responses shows header names
   only.
+
+[0.1.1]: https://crates.io/crates/smolrequest/0.1.1
+[0.1.0]: https://crates.io/crates/smolrequest/0.1.0

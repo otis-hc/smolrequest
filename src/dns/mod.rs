@@ -173,16 +173,16 @@ impl Resolver {
             });
             SocketAddr::new(a.ip(), port)
         };
-        if let Some(addrs) = self.overrides.get(host) {
-            return Ok(addrs.iter().copied().map(with_port).collect());
-        }
-        let addrs: Vec<_> = self
-            .inner
-            .resolve(Name(host.to_owned()))
-            .await
-            .map_err(Error::dns)?
-            .map(with_port)
-            .collect();
+        let addrs: Vec<_> = if let Some(addrs) = self.overrides.get(host) {
+            addrs.iter().copied().map(with_port).collect()
+        } else {
+            self.inner
+                .resolve(Name(host.to_owned()))
+                .await
+                .map_err(Error::dns)?
+                .map(with_port)
+                .collect()
+        };
         if addrs.is_empty() {
             return Err(Error::dns("no addresses found"));
         }

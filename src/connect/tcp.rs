@@ -1,5 +1,8 @@
+use std::future::poll_fn;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
+use std::task::Poll;
 use std::time::Duration;
 
 use socket2::{Domain, Protocol, Socket, TcpKeepalive, Type};
@@ -12,6 +15,30 @@ pub(crate) const EXTENDED_OPTIONS: bool = cfg!(any(
     target_os = "android",
     target_os = "fuchsia"
 ));
+
+/// How long an address has to connect before the next is tried beside it, as
+/// RFC 8305, section 5 recommends.
+const ATTEMPT_DELAY: Duration = Duration::from_millis(250);
+
+type Outcome = (io::Result<TcpStream>, SocketAddr);
+type Attempt<'a> = Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
+
+/// The first attempt to finish, removed from `attempts`.
+async fn first(attempts: &mut Vec<Attempt<'_>>) -> Outcome {
+    poll_fn(|cx| {
+        let done = attempts.iter_mut().enumerate().find_map(|(i, attempt)| {
+            match attempt.as_mut().poll(cx) {
+                Poll::Ready(outcome) => Some((i, outcome)),
+                Poll::Pending => None,
+            }
+        });
+        done.map_or(Poll::Pending, |(i, outcome)| {
+            drop(attempts.remove(i));
+            Poll::Ready(outcome)
+        })
+    })
+    .await
+}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TcpOptions {
@@ -32,26 +59,33 @@ impl TcpOptions {
             || self.interface.is_some()
     }
 
-    /// Tries each address in turn, skipping those of another family than
-    /// the local address.
+    /// Tries the addresses in order, each once the one before has failed or
+    /// had [`ATTEMPT_DELAY`], and keeps the first to connect. Those of
+    /// another family than the local address are skipped.
     pub(crate) async fn connect(
         &self,
         addrs: &[SocketAddr],
     ) -> io::Result<(TcpStream, SocketAddr)> {
         let mut last = io::Error::other("no address matches the local address's family");
-        for &addr in addrs {
-            if self
-                .local_address
-                .is_some_and(|l| l.is_ipv4() != addr.is_ipv4())
-            {
-                continue;
+        let mut untried = addrs.iter().copied().filter(|addr| {
+            self.local_address
+                .is_none_or(|l| l.is_ipv4() == addr.is_ipv4())
+        });
+        let mut attempts: Vec<Attempt<'_>> = Vec::new();
+        loop {
+            if let Some(addr) = untried.next() {
+                attempts.push(Box::pin(
+                    async move { (self.connect_one(addr).await, addr) },
+                ));
+            } else if attempts.is_empty() {
+                return Err(last);
             }
-            match self.connect_one(addr).await {
-                Ok(tcp) => return Ok((tcp, addr)),
-                Err(e) => last = e,
+            match tokio::time::timeout(ATTEMPT_DELAY, first(&mut attempts)).await {
+                Ok((Ok(tcp), addr)) => return Ok((tcp, addr)),
+                Ok((Err(e), _)) => last = e,
+                Err(_) => {}
             }
         }
-        Err(last)
     }
 
     async fn connect_one(&self, addr: SocketAddr) -> io::Result<TcpStream> {

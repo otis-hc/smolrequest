@@ -324,6 +324,8 @@ impl NoProxy {
             return false;
         };
         let host = host.trim_start_matches('[').trim_end_matches(']');
+        // `example.org.` is `example.org`, fully qualified.
+        let host = host.strip_suffix('.').unwrap_or(host);
         let ip = host.parse::<IpAddr>().ok();
         self.rules.iter().any(|rule| match (rule, ip) {
             (Rule::All, _) => true,
@@ -362,6 +364,7 @@ impl Rule {
             }
         }
         let domain = entry.trim_start_matches("*.").trim_start_matches('.');
+        let domain = domain.strip_suffix('.').unwrap_or(domain);
         Self::Domain(domain.to_ascii_lowercase())
     }
 }
@@ -408,6 +411,7 @@ mod tests {
         for url in [
             "http://example.com/",
             "http://a.b.EXAMPLE.com/",
+            "http://example.com./",
             "http://10.200.3.4/",
             "http://[::1]:8080/",
             "http://svc.internal/",

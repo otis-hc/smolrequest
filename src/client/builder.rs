@@ -444,8 +444,9 @@ impl ClientBuilder {
         self.resolve_to_addrs(domain, &[addr])
     }
 
-    /// Resolves `domain` to `addrs`, tried in order, instead of asking the
-    /// resolver. No HTTPS records are looked up for it, so no ECH config.
+    /// Resolves `domain` to `addrs` instead of asking the resolver. They are
+    /// tried in order, each once the one before fails or takes over 250 ms.
+    /// No HTTPS records are looked up for it, so no ECH config.
     pub fn resolve_to_addrs(mut self, domain: &str, addrs: &[SocketAddr]) -> Self {
         self.config
             .overrides

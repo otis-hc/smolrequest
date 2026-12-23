@@ -25,6 +25,8 @@ pub(crate) enum BodyState {
     ChunkSize,
     ChunkData(u64),
     ChunkEnd,
+    /// The trailer section, with the bytes of it read so far.
+    Trailers(usize),
     Done,
 }
 
@@ -256,21 +258,8 @@ impl Conn {
         Ok((self.buf.split_to(len).freeze(), left))
     }
 
-    async fn skip_trailers(&mut self) -> io::Result<()> {
-        let mut total = 0_usize;
-        loop {
-            let line = self.read_line(http1::MAX_TRAILERS).await?;
-            if line.is_empty() {
-                return Ok(());
-            }
-            total = total.saturating_add(line.len());
-            if total > http1::MAX_TRAILERS || http1::parse_field(&line).is_err() {
-                return Err(Protocol::Trailers.into());
-            }
-        }
-    }
-
-    /// The next piece of the body, or `None` once `state` is `Done`.
+    /// The next piece of the body, or `None` once `state` is `Done`. If
+    /// dropped before it completes, the next call goes on from there.
     pub(crate) async fn read_body(&mut self, state: &mut BodyState) -> io::Result<Option<Bytes>> {
         loop {
             match *state {
@@ -292,13 +281,22 @@ impl Conn {
                 }
                 BodyState::ChunkSize => {
                     let line = self.read_line(http1::MAX_CHUNK_LINE).await?;
-                    match http1::parse_chunk_size(&line)? {
-                        0 => {
-                            self.skip_trailers().await?;
-                            *state = BodyState::Done;
-                        }
-                        n => *state = BodyState::ChunkData(n),
+                    *state = match http1::parse_chunk_size(&line)? {
+                        0 => BodyState::Trailers(0),
+                        n => BodyState::ChunkData(n),
+                    };
+                }
+                BodyState::Trailers(read) => {
+                    let line = self.read_line(http1::MAX_TRAILERS).await?;
+                    if line.is_empty() {
+                        *state = BodyState::Done;
+                        continue;
                     }
+                    let read = read.saturating_add(line.len());
+                    if read > http1::MAX_TRAILERS || http1::parse_field(&line).is_err() {
+                        return Err(Protocol::Trailers.into());
+                    }
+                    *state = BodyState::Trailers(read);
                 }
                 BodyState::ChunkData(n) => {
                     let (bytes, left) = self.take(n).await?;

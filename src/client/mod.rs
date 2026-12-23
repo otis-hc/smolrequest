@@ -215,14 +215,14 @@ impl Client {
             else {
                 return Ok(response);
             };
-            if let Some(refused) = redirect::refused(req.url(), &next) {
-                return Err(Error::redirect(refused).with_url(next));
-            }
             previous.push(req.url().clone());
             match self.inner.redirect.check(status, &next, &previous) {
                 ActionKind::Follow => {}
                 ActionKind::Stop => return Ok(response),
                 ActionKind::Error(e) => return Err(Error::redirect(e).with_url(next)),
+            }
+            if let Some(refused) = redirect::refused(req.url(), &next) {
+                return Err(Error::redirect(refused).with_url(next));
             }
             let (method, keep_body) = redirect::next_method(status, req.method());
             // A streamed body is gone, so the redirect is the answer.
@@ -276,6 +276,10 @@ impl Client {
                 "Transfer-Encoding is set by the client, not by request headers",
             ));
         }
+        // Servers disagree on which one counts (RFC 9112, section 3.2).
+        if headers.get_all(header::HOST).iter().nth(1).is_some() {
+            return Err(Error::builder("more than one Host header"));
+        }
         // Only the proxy may see it, so it is set on the `Proxy`.
         if headers.contains_key(header::PROXY_AUTHORIZATION) {
             return Err(Error::builder(
@@ -318,7 +322,7 @@ impl Client {
     }
 
     /// One request and response, without redirects or retries but for a
-    /// pooled HTTP/1.1 connection the server had closed.
+    /// pooled connection the server had closed.
     async fn send(
         &self,
         req: &Request,
@@ -341,9 +345,17 @@ impl Client {
                 at: deadline,
             };
             if crate::http2::ready(&mut h2.sender, &timing).await.is_ok() {
-                return self.send_h2(h2, &key, req, body, deadline).await;
+                match self.send_h2(h2, &key, req, body, deadline).await {
+                    // Resent once, as on HTTP/1.1 below.
+                    Err(e)
+                        if crate::http2::connection_lost(&e)
+                            && req.method().is_idempotent()
+                            && body.replayable() => {}
+                    result => return result,
+                }
+            } else {
+                self.inner.pool.remove_h2(&key);
             }
-            self.inner.pool.remove_h2(&key);
         }
 
         let mut encoded = None;
@@ -373,8 +385,11 @@ impl Client {
                     absolute.then_some(proxy.as_ref()).flatten(),
                 )?),
             };
-            match roundtrip(&mut conn, head, body.next(), self.inner.max_headers).await {
-                Ok(head) => return self.response(req, head, conn, key, *close),
+            let max_headers = self.inner.max_headers;
+            match roundtrip(&mut conn, req.method(), head, body.next(), max_headers).await {
+                Ok((head, sent)) => {
+                    return self.response(req, head, conn, key, *close || !sent);
+                }
                 // A pooled connection the server closed as we sent: retried
                 // once, on a new one, if nothing came back and the method
                 // is idempotent (RFC 9110, section 9.2.2).
@@ -526,10 +541,13 @@ impl Client {
         deadline: Option<Instant>,
     ) -> crate::Result<Response> {
         let mut headers = Self::headers(req, body, None)?;
+        let host = headers
+            .remove(header::HOST)
+            .ok_or_else(|| Error::bad_scheme(req.url().clone()))?;
         crate::http2::strip_for_h2(&mut headers);
         let mut request = http::Request::builder()
             .method(req.method().clone())
-            .uri(h2_uri(req.url())?)
+            .uri(h2_uri(req.url(), &host)?)
             .version(Version::HTTP_2)
             .body(())
             .map_err(Error::builder)?;
@@ -623,30 +641,58 @@ impl Client {
     }
 }
 
+/// Sends a request and reads the response's head. False if the server
+/// answered and closed before taking the whole request, as it may to refuse
+/// a body (RFC 9112, section 9.5).
 async fn roundtrip(
     conn: &mut Conn,
+    method: &Method,
     head: &[u8],
     body: Option<Payload>,
     max_headers: usize,
-) -> io::Result<Head> {
+) -> io::Result<(Head, bool)> {
+    let Err(e) = write_request(conn, head, body).await else {
+        return Ok((read_response_head(conn, method, max_headers).await?, true));
+    };
+    let closed = matches!(
+        e.kind(),
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+    );
+    if closed && let Ok(head) = read_response_head(conn, method, max_headers).await {
+        return Ok((head, false));
+    }
+    Err(e)
+}
+
+async fn write_request(conn: &mut Conn, head: &[u8], body: Option<Payload>) -> io::Result<()> {
     match body {
-        None => conn.write_all(head).await?,
+        None => conn.write_all(head).await,
         Some(Payload::Bytes(body)) if body.len() <= COALESCE => {
             let mut out = Vec::with_capacity(head.len().saturating_add(body.len()));
             out.extend_from_slice(head);
             out.extend_from_slice(&body);
-            conn.write_all(&out).await?;
+            conn.write_all(&out).await
         }
         Some(Payload::Bytes(body)) => {
             conn.write_all(head).await?;
-            conn.write_all(&body).await?;
+            conn.write_all(&body).await
         }
         #[cfg(feature = "stream")]
         Some(Payload::Stream(body)) => {
             conn.write_all(head).await?;
-            conn.write_chunked(body).await?;
+            conn.write_chunked(body).await
         }
     }
+}
+
+/// The head of the final response, past any interim ones.
+async fn read_response_head(
+    conn: &mut Conn,
+    method: &Method,
+    max_headers: usize,
+) -> io::Result<Head> {
     for _ in 0..MAX_INTERIM {
         let head = conn.read_head(max_headers).await?;
         if head.status == StatusCode::SWITCHING_PROTOCOLS {
@@ -655,6 +701,7 @@ async fn roundtrip(
         if !head.status.is_informational() {
             return Ok(head);
         }
+        http1::framing(method, &head)?;
     }
     Err(Protocol::TooManyInterim.into())
 }
@@ -678,18 +725,16 @@ fn host_header(url: &Url) -> crate::Result<HeaderValue> {
     HeaderValue::try_from(value).map_err(Error::builder)
 }
 
-/// `scheme://authority/path?query`, with no userinfo or fragment.
+/// `scheme://host/path?query`, `host` being what HTTP/1.1 sends as `Host`.
 #[cfg(feature = "http2")]
-fn h2_uri(url: &Url) -> crate::Result<http::Uri> {
-    let authority = host_header(url)?;
-    let authority = authority.to_str().map_err(Error::builder)?;
+fn h2_uri(url: &Url, host: &HeaderValue) -> crate::Result<http::Uri> {
     let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
-    http::Uri::try_from(format!(
-        "{}://{authority}{}{query}",
-        url.scheme(),
-        url.path()
-    ))
-    .map_err(Error::builder)
+    http::Uri::builder()
+        .scheme(url.scheme())
+        .authority(host.as_bytes())
+        .path_and_query(format!("{}{query}", url.path()))
+        .build()
+        .map_err(Error::builder)
 }
 
 /// `Authorization: Basic` from the URL's userinfo, if it has any.

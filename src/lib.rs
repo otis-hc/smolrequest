@@ -115,8 +115,8 @@
 //!   timeout is an idle timeout on each read and write. A total timeout also
 //!   bounds the wait on a streamed request body.
 //! - **Redirects:** never from `https` to `http` or to another scheme.
-//!   Leaving the origin drops credentials and cookies, default headers
-//!   included. No `Referer` by default.
+//!   Leaving the origin drops credentials, cookies and any header value
+//!   marked sensitive, default headers included. No `Referer` by default.
 //! - **Request heads:** framing is the client's alone: set last, from the
 //!   body, over every header source. Heads are checked again before
 //!   writing, so a header value made with an unchecked constructor cannot
@@ -163,7 +163,8 @@
 //! - **Buffered bodies:** limited to 64 MiB by default.
 //! - **TLS:** 1.3 only, with the suites and groups under [TLS](#tls).
 //! - **Proxies:** only those added; reqwest reads `HTTP_PROXY` and friends.
-//! - **Redirects:** from `https` to `http` fail.
+//! - **Redirects:** from `https` to `http` fail. Header values marked
+//!   sensitive are dropped when leaving the origin.
 //! - **Text:** [`Response::text`] always decodes UTF-8.
 //! - **Roots:** Mozilla's, from `webpki-roots`, not the platform's verifier.
 //! - **`no_proxy`:** [`ClientBuilder::no_proxy`] removes the proxies added
@@ -175,6 +176,7 @@
 //!   headers, method `CONNECT`, or a streamed body over HTTP/1.0 fails the
 //!   request; `Content-Length` is always computed from the body. Proxy
 //!   headers cannot set `Host`, `Content-Length` or `Transfer-Encoding`.
+//!   More than one `Host` header fails the request.
 //! - **`Proxy-Authorization`:** set on the [`Proxy`]; in request or default
 //!   headers it fails the request.
 //! - **Pooling:** at most 32 idle connections per host by default, and 256
