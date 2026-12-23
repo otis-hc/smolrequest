@@ -1,3 +1,4 @@
 # The optional `ring` backend pins getrandom 0.2 and windows-sys 0.52;
-# rand (dev) and tokio use the current ones.
-allowed-duplicate-crates = ["getrandom", "windows-sys"]
+# rand (dev) and tokio use the current ones. tokio 1.55 uses windows-link
+# 0.101, its windows-sys still 0.2.
+allowed-duplicate-crates = ["getrandom", "windows-link", "windows-sys"]
